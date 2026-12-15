@@ -45,7 +45,7 @@ lint:            ## the CI gates other than the tests
 	cargo fmt --check
 	cargo clippy --all-targets -- -D warnings
 
-fmt:
+fmt:             ## cargo fmt
 	cargo fmt
 
 build:           ## the release binary the launcher runs -> target/release/calix
@@ -68,5 +68,5 @@ uninstall:       ## remove the launcher, desktop entry, icon and metainfo (calen
 package:         ## build the Arch package from packaging/PKGBUILD
 	cd packaging && makepkg -f
 
-clean:
+clean:           ## cargo clean
 	cargo clean
