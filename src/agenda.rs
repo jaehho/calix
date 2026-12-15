@@ -103,6 +103,9 @@ fn is_meeting_link(token: &str) -> bool {
         .any(|known| host == *known || host.ends_with(&format!(".{known}")))
 }
 
+/// The switch other programs pass to a command whose output they parse.
+const JSON_FLAG: &str = "--json";
+
 /// What an agenda command line asked for.
 #[derive(Debug, PartialEq)]
 pub enum Request {
@@ -121,9 +124,12 @@ pub enum Request {
 /// rather than rounded down to today, because being shown the wrong days is
 /// worse than being told the range was unreadable.
 pub fn parse_request(args: &[String]) -> Option<Result<Request, String>> {
+    // `--json` asks for what these print anyway, so it is passed over
+    // wherever it stands.
     let mut rest = args
         .iter()
         .skip(1)
+        .filter(|arg| *arg != JSON_FLAG)
         .skip_while(|arg| *arg != "--agenda" && *arg != "--calendars");
     if rest.next()? == "--calendars" {
         return Some(Ok(Request::Calendars));
@@ -632,6 +638,30 @@ mod tests {
         assert!(
             ids.iter().collect::<std::collections::HashSet<_>>().len() == 3,
             "each occurrence needs its own id, got {ids:?}"
+        );
+    }
+
+    #[test]
+    fn json_asked_for_explicitly_changes_nothing_about_the_request() {
+        // `--json` is what other apps pass to every command whose output they
+        // read; the agenda is JSON either way, so it must not end the dates.
+        assert_eq!(
+            parse_request(&argv(&["--agenda", "--json", "2026-09-02", "2026-09-08"])),
+            Some(Ok(Request::Agenda {
+                from: day(2026, 9, 2),
+                through: day(2026, 9, 8),
+            }))
+        );
+        assert_eq!(
+            parse_request(&argv(&["--agenda", "2026-09-02", "--json"])),
+            Some(Ok(Request::Agenda {
+                from: day(2026, 9, 2),
+                through: day(2026, 9, 2),
+            }))
+        );
+        assert_eq!(
+            parse_request(&argv(&["--json", "--calendars"])),
+            Some(Ok(Request::Calendars))
         );
     }
 
