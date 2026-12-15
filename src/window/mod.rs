@@ -1427,10 +1427,23 @@ fn session_action(live_exists: bool) -> SessionAction {
     }
 }
 
+/// What closing the window does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnClose {
+    Hide,
+    /// Ends the process, which a background session holds open for good.
+    Quit,
+    Destroy,
+}
+
 /// Closing hides the window only while a tray shows Calix is still running,
 /// so it never runs on with nothing to click.
-fn hide_window_instead_of_destroying(keep_running: bool, tray_shown: bool) -> bool {
-    keep_running && tray_shown
+fn on_close(keep_running: bool, tray_shown: bool) -> OnClose {
+    match (keep_running, tray_shown) {
+        (true, true) => OnClose::Hide,
+        (true, false) => OnClose::Quit,
+        (false, _) => OnClose::Destroy,
+    }
 }
 
 fn should_subscribe_to_logind(already_subscribed: bool) -> bool {
@@ -1926,11 +1939,18 @@ fn build(app: &adw::Application, date: Option<NaiveDate>, show_window: bool) {
     }
 
     window.connect_close_request(|window| {
-        if hide_window_instead_of_destroying(session_keeps_running(), crate::tray::shown()) {
-            window.set_visible(false);
-            glib::Propagation::Stop
-        } else {
-            glib::Propagation::Proceed
+        match on_close(session_keeps_running(), crate::tray::shown()) {
+            OnClose::Hide => {
+                window.set_visible(false);
+                glib::Propagation::Stop
+            }
+            OnClose::Quit => {
+                if let Some(app) = window.application() {
+                    app.quit();
+                }
+                glib::Propagation::Proceed
+            }
+            OnClose::Destroy => glib::Propagation::Proceed,
         }
     });
     window.connect_destroy(move |_| {
@@ -3112,14 +3132,14 @@ mod tests {
 
     #[test]
     fn the_window_hides_on_close_only_when_the_process_must_keep_running() {
-        assert!(hide_window_instead_of_destroying(true, true));
-        assert!(!hide_window_instead_of_destroying(false, true));
+        assert_eq!(on_close(true, true), OnClose::Hide);
+        assert_eq!(on_close(false, true), OnClose::Destroy);
     }
 
     #[test]
     fn closing_quits_when_no_tray_shows_that_calix_is_still_running() {
-        assert!(!hide_window_instead_of_destroying(true, false));
-        assert!(!hide_window_instead_of_destroying(false, false));
+        assert_eq!(on_close(true, false), OnClose::Quit);
+        assert_eq!(on_close(false, false), OnClose::Destroy);
     }
 
     #[test]
