@@ -117,6 +117,43 @@ pub fn notification_body(
     }
 }
 
+/// The app action that opens Calix on a day, given as `YYYY-MM-DD`. An
+/// alert's click runs it, and other apps can through D-Bus
+/// (`org.freedesktop.Application.ActivateAction`).
+pub const SHOW_DAY_ACTION: &str = "show-day";
+
+/// The app action an alert's Join button runs, with the meeting's link.
+pub const JOIN_ACTION: &str = "join";
+
+/// What an alert does: the day a click opens, and the meeting link its Join
+/// button opens, if the event has one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlertActions {
+    pub day: String,
+    pub join: Option<String>,
+}
+
+pub fn alert_actions(event: &Event) -> AlertActions {
+    AlertActions {
+        day: event.start.date_naive().format(DAY_FORMAT).to_string(),
+        join: crate::agenda::conference_link(event.notes.as_deref()).map(str::to_string),
+    }
+}
+
+const DAY_FORMAT: &str = "%Y-%m-%d";
+
+/// The day a `show-day` action names.
+pub fn day_to_show(target: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(target, DAY_FORMAT).ok()
+}
+
+/// Whether `link` is a meeting link Calix would have put on a Join button,
+/// so the action, which any app on the session bus can run, opens nothing
+/// else.
+pub fn joinable(link: &str) -> bool {
+    crate::agenda::conference_link(Some(link)) == Some(link)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,6 +192,38 @@ mod tests {
             original_start: None,
             cancelled: false,
         }
+    }
+
+    #[test]
+    fn clicking_an_alert_opens_the_day_its_event_starts() {
+        let event = event_at(at(2026, 12, 15, 23, 30), Some(10));
+        assert_eq!(alert_actions(&event).day, "2026-12-15");
+        assert_eq!(day_to_show("2026-12-15"), Some(event.start.date_naive()));
+        assert_eq!(day_to_show("tomorrow"), None);
+    }
+
+    #[test]
+    fn an_alert_has_a_join_button_only_for_a_meeting_link() {
+        let mut event = event_at(at(2026, 12, 15, 10, 0), Some(10));
+        assert_eq!(alert_actions(&event).join, None);
+        event.notes = Some("Agenda: https://example.com/doc".into());
+        assert_eq!(alert_actions(&event).join, None);
+        event.notes = Some("Agenda in the doc.\nhttps://meet.google.com/abc-defg-hij".into());
+        assert_eq!(
+            alert_actions(&event).join.as_deref(),
+            Some("https://meet.google.com/abc-defg-hij")
+        );
+    }
+
+    #[test]
+    fn the_join_action_opens_meeting_links_and_nothing_else() {
+        assert!(joinable("https://meet.google.com/abc-defg-hij"));
+        assert!(joinable("https://zoom.us/j/123"));
+        assert!(!joinable("https://example.com/"));
+        assert!(!joinable("file:///etc/passwd"));
+        assert!(!joinable(
+            "https://meet.google.com/abc https://evil.example"
+        ));
     }
 
     #[test]

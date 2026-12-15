@@ -172,6 +172,7 @@ pub fn run() -> gtk::glib::ExitCode {
         quit.connect_activate(move |_, _| app_for_quit.quit());
         app.add_action(&quit);
         window::add_app_actions(app);
+        window::add_alert_actions(app);
         for (action, chords) in window::app_accelerators() {
             let accelerators: Vec<String> = chords
                 .into_iter()
