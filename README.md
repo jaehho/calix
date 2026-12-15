@@ -340,6 +340,8 @@ The calendar button in the header toggles the sidebar, which has one **Connect a
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut the selected event, paste onto the selected slot |
 | `Esc` | Clear the selection (the clipboard keeps what it holds) |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo a single-event change |
+| `Ctrl+?` | Show every keyboard shortcut |
+| `Ctrl+W` | Close the window (Calix keeps running if it runs in the background) |
 | `Ctrl+Q` | Quit Calix, including background alerts |
 
 The digits follow the view toggles left-to-right as they appear in the header. Every binding but `Esc` takes Ctrl on purpose: an unmodified key belongs to whatever has focus, so a shortcut can never swallow a character you meant to type into an event title. `Esc` is safe unmodified because nothing on the grid takes typing, and a popover, menu or dialog claims its own `Esc` long before the window sees it.

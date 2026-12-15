@@ -165,7 +165,14 @@ pub fn run() -> gtk::glib::ExitCode {
         let app_for_quit = app.clone();
         quit.connect_activate(move |_, _| app_for_quit.quit());
         app.add_action(&quit);
-        app.set_accels_for_action("app.quit", &["<Control>q"]);
+        for (action, chords) in window::app_accelerators() {
+            let accelerators: Vec<String> = chords
+                .into_iter()
+                .map(|(key, state)| gtk::accelerator_name(key, state).to_string())
+                .collect();
+            let accelerators: Vec<&str> = accelerators.iter().map(String::as_str).collect();
+            app.set_accels_for_action(action, &accelerators);
+        }
     });
     if non_unique {
         app.connect_activate(|app| window::open(app, None));

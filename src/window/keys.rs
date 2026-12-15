@@ -48,6 +48,87 @@ pub(super) fn grid_command(
     key_command(key, state)
 }
 
+/// A key with its modifiers, as GTK reports a press.
+pub(crate) type Chord = (gdk::Key, gdk::ModifierType);
+
+/// Shortcuts that are accelerators rather than grid commands, by the action
+/// they activate. GTK runs an accelerator before any widget sees the press, so
+/// these act from a text field or a dialog too.
+pub(crate) fn app_accelerators() -> Vec<(&'static str, Vec<Chord>)> {
+    let ctrl = gdk::ModifierType::CONTROL_MASK;
+    vec![
+        // GTK's own close action, so closing goes through close-request and
+        // hides or quits exactly as the window's close button does.
+        ("window.close", vec![(gdk::Key::w, ctrl)]),
+        ("app.quit", vec![(gdk::Key::q, ctrl)]),
+        // Ctrl+/ too: the same key without the Shift that `?` needs on
+        // most layouts.
+        (
+            "win.show-help-overlay",
+            vec![(gdk::Key::question, ctrl), (gdk::Key::slash, ctrl)],
+        ),
+    ]
+}
+
+/// A titled group of rows in the shortcuts window.
+pub(super) struct ShortcutGroup {
+    pub title: &'static str,
+    /// What the keys do, and every chord that does it.
+    pub rows: Vec<(&'static str, Vec<Chord>)>,
+}
+
+/// Everything the shortcuts window lists, the grid's keys and the
+/// accelerators alike.
+pub(super) fn shortcut_groups() -> Vec<ShortcutGroup> {
+    use gdk::Key;
+    let ctrl = gdk::ModifierType::CONTROL_MASK;
+    let ctrl_shift = ctrl | gdk::ModifierType::SHIFT_MASK;
+    let none = gdk::ModifierType::empty();
+    let mut window = app_accelerators();
+    let mut take = |action: &str| {
+        let at = window
+            .iter()
+            .position(|(name, _)| *name == action)
+            .expect("an accelerator this list names");
+        window.swap_remove(at).1
+    };
+    vec![
+        ShortcutGroup {
+            title: "Views",
+            rows: vec![
+                ("Year", vec![(Key::_1, ctrl)]),
+                ("Month", vec![(Key::_2, ctrl)]),
+                ("Week", vec![(Key::_3, ctrl)]),
+                ("Day", vec![(Key::_4, ctrl)]),
+                ("Previous period", vec![(Key::Left, ctrl)]),
+                ("Next period", vec![(Key::Right, ctrl)]),
+                ("Today", vec![(Key::t, ctrl)]),
+            ],
+        },
+        ShortcutGroup {
+            title: "Events",
+            rows: vec![
+                ("New event", vec![(Key::n, ctrl)]),
+                ("Search events", vec![(Key::f, ctrl)]),
+                ("Copy the selected event", vec![(Key::c, ctrl)]),
+                ("Cut the selected event", vec![(Key::x, ctrl)]),
+                ("Paste onto the selected day or hour", vec![(Key::v, ctrl)]),
+                ("Clear the selection", vec![(Key::Escape, none)]),
+                ("Undo", vec![(Key::z, ctrl)]),
+                ("Redo", vec![(Key::z, ctrl_shift), (Key::y, ctrl)]),
+            ],
+        },
+        ShortcutGroup {
+            title: "Window",
+            rows: vec![
+                ("Show keyboard shortcuts", take("win.show-help-overlay")),
+                ("Close the window", take("window.close")),
+                ("Quit Calix, including background alerts", take("app.quit")),
+            ],
+        },
+    ]
+}
+
 /// The selected event as the store holds it now. The selection is taken at
 /// click time and outlives edits, drags and syncs, so what goes on the
 /// clipboard — and into the undo record of a cut — is read fresh. `None`
@@ -132,6 +213,78 @@ mod tests {
 
     const CTRL: gdk::ModifierType = gdk::ModifierType::CONTROL_MASK;
     const NONE: gdk::ModifierType = gdk::ModifierType::empty();
+
+    #[test]
+    fn ctrl_w_closes_the_window_ctrl_q_quits_and_ctrl_question_mark_lists_the_shortcuts() {
+        let accelerators = app_accelerators();
+        let chords_for = |action: &str| {
+            accelerators
+                .iter()
+                .find(|(name, _)| *name == action)
+                .map(|(_, chords)| chords.clone())
+                .unwrap_or_default()
+        };
+        assert_eq!(chords_for("window.close"), [(gdk::Key::w, CTRL)]);
+        assert_eq!(chords_for("app.quit"), [(gdk::Key::q, CTRL)]);
+        assert!(chords_for("win.show-help-overlay").contains(&(gdk::Key::question, CTRL)));
+    }
+
+    #[test]
+    fn every_listed_shortcut_does_what_its_row_says_it_does() {
+        let accelerators: Vec<Chord> = app_accelerators()
+            .into_iter()
+            .flat_map(|(_, chords)| chords)
+            .collect();
+        for group in shortcut_groups() {
+            for (title, chords) in &group.rows {
+                assert!(!chords.is_empty(), "{title} lists no keys");
+                for &(key, state) in chords {
+                    assert!(
+                        key_command(key, state).is_some() || accelerators.contains(&(key, state)),
+                        "{title}: {key:?} with {state:?} is not bound"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_shortcuts_window_lists_every_grid_command_and_accelerator() {
+        let listed: Vec<Chord> = shortcut_groups()
+            .into_iter()
+            .flat_map(|group| group.rows)
+            .flat_map(|(_, chords)| chords)
+            .collect();
+        let commands: Vec<KeyCommand> = listed
+            .iter()
+            .filter_map(|&(key, state)| key_command(key, state))
+            .collect();
+        for command in [
+            KeyCommand::Undo,
+            KeyCommand::Redo,
+            KeyCommand::Today,
+            KeyCommand::Previous,
+            KeyCommand::Next,
+            KeyCommand::ViewYear,
+            KeyCommand::ViewMonth,
+            KeyCommand::ViewWeek,
+            KeyCommand::ViewDay,
+            KeyCommand::NewEvent,
+            KeyCommand::Search,
+            KeyCommand::CopyEvent,
+            KeyCommand::CutEvent,
+            KeyCommand::PasteEvent,
+            KeyCommand::ClearSelection,
+        ] {
+            assert!(commands.contains(&command), "{command:?} is not listed");
+        }
+        for (action, chords) in app_accelerators() {
+            assert!(
+                chords.iter().any(|chord| listed.contains(chord)),
+                "{action} is not listed"
+            );
+        }
+    }
 
     #[test]
     fn ctrl_and_a_digit_switches_view_in_the_order_the_toggles_read() {
