@@ -103,6 +103,9 @@ fn is_meeting_link(token: &str) -> bool {
         .any(|known| host == *known || host.ends_with(&format!(".{known}")))
 }
 
+/// The switch other programs pass to a command whose output they parse.
+const JSON_FLAG: &str = "--json";
+
 /// What an agenda command line asked for.
 #[derive(Debug, PartialEq)]
 pub enum Request {
@@ -121,9 +124,12 @@ pub enum Request {
 /// rather than rounded down to today, because being shown the wrong days is
 /// worse than being told the range was unreadable.
 pub fn parse_request(args: &[String]) -> Option<Result<Request, String>> {
+    // `--json` asks for what these print anyway, so it is passed over
+    // wherever it stands.
     let mut rest = args
         .iter()
         .skip(1)
+        .filter(|arg| *arg != JSON_FLAG)
         .skip_while(|arg| *arg != "--agenda" && *arg != "--calendars");
     if rest.next()? == "--calendars" {
         return Some(Ok(Request::Calendars));
@@ -215,8 +221,14 @@ fn as_json<T: Serialize>(value: T) -> String {
 
 fn fail(code: &str, message: &str) -> i32 {
     eprintln!("calix: {message}");
-    println!("{}", serde_json::json!({ "error": code }));
+    println!("{}", error_json(code));
     1
+}
+
+/// What a failed request prints on stdout, for a widget to render a state
+/// from.
+fn error_json(code: &str) -> String {
+    serde_json::json!({ "error": code }).to_string()
 }
 
 /// One event as a widget row.
@@ -633,6 +645,134 @@ mod tests {
             ids.iter().collect::<std::collections::HashSet<_>>().len() == 3,
             "each occurrence needs its own id, got {ids:?}"
         );
+    }
+
+    #[test]
+    fn json_asked_for_explicitly_changes_nothing_about_the_request() {
+        // `--json` is what other apps pass to every command whose output they
+        // read; the agenda is JSON either way, so it must not end the dates.
+        assert_eq!(
+            parse_request(&argv(&["--agenda", "--json", "2026-09-02", "2026-09-08"])),
+            Some(Ok(Request::Agenda {
+                from: day(2026, 9, 2),
+                through: day(2026, 9, 8),
+            }))
+        );
+        assert_eq!(
+            parse_request(&argv(&["--agenda", "2026-09-02", "--json"])),
+            Some(Ok(Request::Agenda {
+                from: day(2026, 9, 2),
+                through: day(2026, 9, 2),
+            }))
+        );
+        assert_eq!(
+            parse_request(&argv(&["--json", "--calendars"])),
+            Some(Ok(Request::Calendars))
+        );
+    }
+
+    /// The events behind `contract/agenda.json`: a timed meeting with a
+    /// guest and a join link, and a one-day all-day event, on the in-memory
+    /// store's one calendar.
+    fn contract_store() -> Store {
+        let store = Store::open_in_memory().expect("an in-memory database");
+        let mut all_day = draft("Holiday", at(2026, 12, 15, 0, 0), at(2026, 12, 16, 0, 0));
+        all_day.all_day = true;
+        store.create_event(1, &all_day).expect("the event to store");
+        let mut meeting = draft(
+            "Lab meeting",
+            at(2026, 12, 15, 10, 0),
+            at(2026, 12, 15, 11, 0),
+        );
+        meeting.location = Some("Room 2.14".to_string());
+        meeting.notes =
+            Some("Agenda in the doc.\nhttps://meet.google.com/abc-defg-hij".to_string());
+        let id = store.create_event(1, &meeting).expect("the event to store");
+        store
+            .update_event_attendees(
+                id,
+                &[Attendee {
+                    email: "ana@example.com".to_string(),
+                    name: Some("Ana Silva".to_string()),
+                    status: Some("accepted".to_string()),
+                    is_self: false,
+                }],
+            )
+            .expect("the attendees to store");
+        store
+    }
+
+    /// A pinned sample from `contract/`, as JSON.
+    fn pinned(text: &str) -> serde_json::Value {
+        serde_json::from_str(text).expect("a pinned sample is JSON")
+    }
+
+    /// A row's `id` carries the occurrence's Unix time, which moves with the
+    /// time zone the suite runs in; it is checked for its shape and then left
+    /// out of the comparison.
+    fn without_ids(mut rows: serde_json::Value) -> serde_json::Value {
+        for row in rows.as_array_mut().expect("the agenda is a list") {
+            let id = row["id"].as_str().expect("every row has a string id");
+            let (stored, start) = id.split_once('-').expect("an id is <row>-<start>");
+            assert!(
+                stored.parse::<i64>().is_ok() && start.parse::<i64>().is_ok(),
+                "an id is two integers: {id}"
+            );
+            row["id"] = serde_json::Value::Null;
+        }
+        rows
+    }
+
+    #[test]
+    fn the_agenda_matches_its_pinned_sample_field_for_field() {
+        // Other apps read these fields (contract/consumers.json): a rename, a
+        // removal or a change of type breaks them, so it has to show here.
+        let store = contract_store();
+        let listed = rows(&store, day(2026, 12, 15), day(2026, 12, 15)).expect("the rows");
+        let printed = serde_json::to_value(&listed).expect("rows serialize");
+        assert_eq!(
+            without_ids(printed),
+            without_ids(pinned(include_str!("../contract/agenda.json")))
+        );
+    }
+
+    #[test]
+    fn the_calendar_list_matches_its_pinned_sample() {
+        let names = calendar_names(&contract_store()).expect("the names");
+        assert_eq!(
+            serde_json::to_value(names).expect("names serialize"),
+            pinned(include_str!("../contract/calendars.json"))
+        );
+    }
+
+    #[test]
+    fn a_failure_prints_the_pinned_error_shape() {
+        assert_eq!(
+            pinned(&error_json("not-set-up")),
+            pinned(include_str!("../contract/error.json"))
+        );
+    }
+
+    #[test]
+    fn every_call_a_consumer_makes_is_a_request_calix_answers() {
+        let consumers = pinned(include_str!("../contract/consumers.json"));
+        let calls = consumers
+            .as_object()
+            .expect("consumers by name")
+            .values()
+            .flat_map(|consumer| consumer["calls"].as_array().expect("a list of calls"));
+        for call in calls {
+            let args: Vec<&str> = call
+                .as_array()
+                .expect("a call is a list of arguments")
+                .iter()
+                .map(|arg| arg.as_str().expect("an argument is a string"))
+                .collect();
+            assert!(
+                matches!(parse_request(&argv(&args)), Some(Ok(_))),
+                "{args:?} is not a request Calix answers"
+            );
+        }
     }
 
     #[test]

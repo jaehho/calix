@@ -1,0 +1,13 @@
+{
+  "bar": {
+    "code": "dotfiles: home/hypr/.config/quickshell/bar/ (the agenda dropdown on the bar date)",
+    "calls": [
+      [
+        "--agenda",
+        "--json",
+        "2026-12-15",
+        "2026-12-21"
+      ]
+    ]
+  }
+}
