@@ -50,6 +50,7 @@ mod test_support;
 use account_sync::*;
 use accounts::*;
 use carousel::*;
+pub(crate) use keys::app_accelerators;
 use keys::*;
 use moves::*;
 /// Work parked until a rebuild verifiably centers the carousel, run once.
@@ -1872,6 +1873,9 @@ fn build(app: &adw::Application, date: Option<NaiveDate>, show_window: bool) {
         .build();
 
     imports::connect_drop(&window, &ui);
+    // GTK's help overlay: it adds `win.show-help-overlay`, which the
+    // application's Ctrl+? opens.
+    window.set_help_overlay(Some(&shortcuts_window(app)));
 
     window.connect_close_request(|window| {
         if hide_window_instead_of_destroying(session_keeps_running()) {
@@ -2152,6 +2156,39 @@ fn sweep_due_alerts(ui: &Ui, app: &impl IsA<gio::Application>) {
     let _ = ui
         .store
         .set_last_alert_check(crate::notify::next_checkpoint(true, since, now));
+}
+
+/// The window Ctrl+? opens, built from the one list of shortcuts.
+fn shortcuts_window(app: &adw::Application) -> gtk::ShortcutsWindow {
+    let section = gtk::ShortcutsSection::builder()
+        .section_name("shortcuts")
+        .build();
+    for group in shortcut_groups() {
+        let shown = gtk::ShortcutsGroup::builder().title(group.title).build();
+        for (title, chords) in group.rows {
+            let accelerator = chords
+                .iter()
+                .map(|&(key, state)| gtk::accelerator_name(key, state).to_string())
+                .collect::<Vec<_>>()
+                .join(" ");
+            shown.add_shortcut(
+                &gtk::ShortcutsShortcut::builder()
+                    .title(title)
+                    .accelerator(accelerator)
+                    .build(),
+            );
+        }
+        section.add_group(&shown);
+    }
+    // In the application, so it carries the app ID as its window class
+    // rather than the program's name.
+    let window = gtk::ShortcutsWindow::builder()
+        .application(app)
+        .title("Shortcuts")
+        .section_name("shortcuts")
+        .build();
+    window.add_section(&section);
+    window
 }
 
 fn sidebar_actions(
