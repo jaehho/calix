@@ -1,6 +1,6 @@
 {
   "bar": {
-    "code": "dotfiles: home/hypr/.config/quickshell/bar/ (the agenda dropdown on the bar date)",
+    "code": "jaehho/dotfiles: home/hypr/.config/quickshell/bar/CalixAgenda.qml runs the call (today through today+6, every minute while the dropdown on the bar date is open); Agenda.js reads the rows",
     "calls": [
       [
         "--agenda",
@@ -8,6 +8,16 @@
         "2026-12-15",
         "2026-12-21"
       ]
+    ],
+    "reads": [
+      "start_date",
+      "start_time",
+      "end_date",
+      "end_time",
+      "title",
+      "calendar",
+      "location",
+      "error"
     ]
   }
 }

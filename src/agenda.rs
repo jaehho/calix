@@ -776,6 +776,30 @@ mod tests {
     }
 
     #[test]
+    fn every_field_a_consumer_reads_is_in_the_pinned_samples() {
+        let consumers = pinned(include_str!("../contract/consumers.json"));
+        let agenda = pinned(include_str!("../contract/agenda.json"));
+        let error = pinned(include_str!("../contract/error.json"));
+        let printed = |field: &str| {
+            error.get(field).is_some()
+                || agenda
+                    .as_array()
+                    .expect("the agenda is a list")
+                    .iter()
+                    .all(|row| row.get(field).is_some())
+        };
+        for (name, consumer) in consumers.as_object().expect("consumers by name") {
+            for field in consumer["reads"].as_array().expect("a list of fields read") {
+                let field = field.as_str().expect("a field is a string");
+                assert!(
+                    printed(field),
+                    "{name} reads {field}, which Calix doesn't print"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn calendar_names_skip_the_ones_switched_off() {
         let store = Store::open_in_memory().expect("an in-memory database");
         assert_eq!(calendar_names(&store).expect("the names"), ["Local"]);
