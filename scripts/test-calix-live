@@ -1,0 +1,121 @@
+#!/bin/sh
+# What calix-live must do: never run a missing binary after a failed first
+# build; with a binary present, run it now and rebuild in the background;
+# never build for a query; honour CALIX_NO_REBUILD; once installed, use the
+# tree it was installed from.
+set -eu
+
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+mkdir -p "$tmp/bin" "$tmp/src/target/release"
+touch "$tmp/src/Cargo.toml"
+
+fake_cargo() {
+  cat >"$tmp/bin/cargo" <<EOF
+#!/bin/sh
+echo "built in \$(pwd)" >>"\$MARKER"
+$1
+EOF
+  chmod +x "$tmp/bin/cargo"
+}
+# A notify-send that records instead of reaching the desktop.
+cat >"$tmp/bin/notify-send" <<'EOF'
+#!/bin/sh
+echo "notified:$*" >>"$NOTIFIED"
+EOF
+chmod +x "$tmp/bin/notify-send"
+fake_binary() {
+  cat >"$tmp/src/target/release/calix" <<'EOF'
+#!/bin/sh
+echo "args:$*" >>"$MARKER"
+EOF
+  chmod +x "$tmp/src/target/release/calix"
+}
+
+# Invoked as `calix`, the way PATH and the desktop entry do.
+ln -s "$here/calix-live" "$tmp/bin/calix"
+
+export MARKER="$tmp/marker"
+export NOTIFIED="$tmp/notified"
+# No bus: a background rebuild that fails after $tmp is gone would find the
+# real notify-send next on PATH.
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$tmp/no-bus"
+export CALIX_SRC="$tmp/src"
+export PATH="$tmp/bin:$PATH"
+export XDG_STATE_HOME="$tmp/state"
+
+die() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+# Waits for a line in a file: a background build's last act, so the test
+# never races it or leaves it writing into $tmp as the trap removes it.
+wait_for() {
+  for _ in $(seq 100); do
+    grep -q "$1" "$2" 2>/dev/null && return 0
+    sleep 0.1
+  done
+  return 1
+}
+
+# First install: no binary yet, and a failed build must not run anything.
+fake_cargo "exit 1"
+if out=$("$tmp/bin/calix" 2>&1); then
+  die "expected a non-zero exit when the first build fails"
+fi
+grep -q '^args:' "$MARKER" 2>/dev/null && die "something ran after a failed first build"
+case $out in
+  *"build failed"*) ;;
+  *) die "no build-failed message; got: $out" ;;
+esac
+grep -q '^notified:.*build failed' "$NOTIFIED" || die "no desktop notification for the failed build"
+grep -q "^built in $tmp/src\$" "$MARKER" || die "the build did not run in the checkout; got $(cat "$MARKER")"
+
+# Binary present: run it now with our arguments, rebuild in the background,
+# and say so when that build fails.
+fake_binary
+fake_cargo "sleep 0.2; exit 1"
+: >"$MARKER"
+: >"$NOTIFIED"
+"$tmp/bin/calix" one two >/dev/null 2>&1 || die "an existing binary did not run"
+grep -q '^args:one two$' "$MARKER" || die "did not exec the binary with our args; got $(cat "$MARKER")"
+wait_for '^notified:.*background build failed' "$NOTIFIED" ||
+  die "the failed background build sent no notification"
+grep -q "^built in $tmp/src\$" "$MARKER" || die "no background rebuild in the checkout; got $(cat "$MARKER")"
+[ -x "$tmp/src/target/release/calix" ] || die "a failed build took the working binary away"
+
+# A query runs the binary and never builds, so a bar on a timer never waits
+# on cargo or starts one.
+fake_cargo "exit 0"
+for query in --agenda --calendars --version; do
+  : >"$MARKER"
+  "$tmp/bin/calix" "$query" --json >/dev/null 2>&1
+  sleep 0.3
+  grep -q "^args:$query --json\$" "$MARKER" || die "$query did not run the binary; got $(cat "$MARKER")"
+  grep -q '^built' "$MARKER" && die "$query started a build"
+done
+
+# CALIX_NO_REBUILD: run the binary, leave cargo alone.
+: >"$MARKER"
+CALIX_NO_REBUILD=1 "$tmp/bin/calix" quiet >/dev/null 2>&1
+sleep 0.3
+grep -q '^args:quiet$' "$MARKER" || die "CALIX_NO_REBUILD did not run the binary; got $(cat "$MARKER")"
+grep -q '^built' "$MARKER" && die "CALIX_NO_REBUILD still rebuilt"
+
+# Installed: the tree baked in by `make install` wins over ~/projects/calix,
+# with CALIX_SRC unset. A copy under the name `calix`, not a link back here.
+sed "s|^DEFAULT_ROOT=\"@ROOT@\"|DEFAULT_ROOT=\"$tmp/src\"|" "$here/calix-live" >"$tmp/installed"
+rm -f "$tmp/bin/calix"
+cp "$tmp/installed" "$tmp/bin/calix"
+chmod 755 "$tmp/bin/calix"
+: >"$MARKER"
+HOME="$tmp/home" CALIX_SRC= CALIX_NO_REBUILD=1 "$tmp/bin/calix" x >/dev/null 2>&1 ||
+  die "the installed launcher exited non-zero"
+grep -q '^args:x$' "$MARKER" || die "the installed launcher did not use its tree; got $(cat "$MARKER")"
+
+grep -q 'DEFAULT_ROOT="@ROOT@"' "$here/calix-live" || die "scripts/calix-live lost its @ROOT@ sentinel"
+
+echo "calix-live: ok"

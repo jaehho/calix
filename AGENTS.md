@@ -110,3 +110,11 @@ cargo test --all-targets
 Run all four locally before committing. A local pre-commit hook also blocks
 unformatted commits. Clippy warnings are hard errors here — fix them, don't
 `#[allow]` them without a reason.
+
+## This fork (jaehho/calix)
+
+This checkout is a fork of `ianswope/calix` (remote `upstream`) that follows the owner's desktop app contract (`~/dotfiles/docs/app-contract.md`). Issue #1 on jaehho/calix tracks what differs from upstream and what could go upstream.
+
+- **Keep it mergeable.** Follow upstream's conventions above, prefer adding a file to editing upstream's, and keep a fork-only change (the app ID, `Makefile`, `scripts/calix-live`, `scripts/dev`, `packaging/PKGBUILD`, `contract/`) out of commits that could go upstream as a PR. Fork issue numbers go in merge messages only.
+- **Install and run through `make`.** `make install` runs the checkout as `dev.jaeho.Calix`. Upstream's `scripts/*.sh`, `flatpak/` and `packaging/aur/` build upstream's releases under upstream's app ID.
+- **Try every change in `scripts/dev`, never on the session bus or the screen.** It gives the window a private bus and a headless sway, so no run reaches the owner's calendar, keyring, notifications or display. `make test` runs the suite with scratch XDG folders and no bus, and `make leaks` runs `gui_leaks` in that sway.

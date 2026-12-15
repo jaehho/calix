@@ -1,0 +1,91 @@
+#!/bin/sh
+# calix from the working checkout, installed as ~/.local/bin/calix by
+# `make install` (the desktop app contract's launcher; asst's asst-live is the
+# model). CALIX_SRC points it at another tree.
+#
+# Rules this relies on:
+#   - with no binary yet, a failed build never runs (first install is exact)
+#   - with a binary there, run it now and rebuild in the background for the
+#     next launch; cargo writes the binary only when a build succeeds, so a
+#     failed build never replaces a working one
+#   - a query (--agenda, --calendars, --version, ...) never builds: the bar
+#     runs those on a timer, and they only read
+#   - CALIX_NO_REBUILD=1 skips the background rebuild, for other callers that
+#     run calix often
+#   - exec, so the app is this process (signals, one PID, exit status)
+#   - build output lands in a log; desktop launches have no console
+set -eu
+
+# The checkout this was installed from. `make install` rewrites the
+# DEFAULT_ROOT line only; the @ROOT@ below stays a sentinel, so a run out of
+# scripts/ still recognizes an uninstalled copy.
+DEFAULT_ROOT="@ROOT@"
+if [ "$DEFAULT_ROOT" = "@ROOT@" ]; then
+  d=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+  if [ -f "$d/../Cargo.toml" ]; then
+    DEFAULT_ROOT=$(CDPATH= cd -- "$d/.." && pwd)
+  else
+    DEFAULT_ROOT="${HOME}/projects/calix"
+  fi
+fi
+ROOT="${CALIX_SRC:-$DEFAULT_ROOT}"
+
+fail() {
+  echo "calix-live: $*" >&2
+  # Desktop launches have no console; say it somewhere the user will see.
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send -a calix -u critical "Calix" "$*" 2>/dev/null || true
+  fi
+  exit 1
+}
+
+[ -f "$ROOT/Cargo.toml" ] || fail "no checkout at $ROOT (set CALIX_SRC)"
+
+log="${XDG_STATE_HOME:-$HOME/.local/state}/calix-live.log"
+mkdir -p "$(dirname "$log")"
+bin="$ROOT/target/release/calix"
+
+# Cargo reads its config and rustup its toolchain file from the working
+# folder, not the manifest's, so every build runs from the checkout.
+build() {
+  (cd "$ROOT" && cargo build --release)
+}
+
+is_query() {
+  for arg in "$@"; do
+    case "$arg" in
+      --agenda | --calendars | --version | -V | --print-theme | --autostart) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# The next launch picks up the tree. Failures stay in the log and the running
+# binary is left alone. Two launches serialize on cargo's lock. nohup, since
+# exec would otherwise let the shell take the build down with it.
+rebuild_later() {
+  nohup sh -c '
+    log=$1 root=$2
+    if ! (cd "$root" && cargo build --release); then
+      if command -v notify-send >/dev/null 2>&1; then
+        notify-send -a calix -u critical "Calix" "The background build failed; see $log" \
+          2>/dev/null || true
+      fi
+    fi
+  ' sh "$log" "$ROOT" >>"$log" 2>&1 &
+}
+
+if [ -x "$bin" ]; then
+  if [ -z "${CALIX_NO_REBUILD:-}" ] && ! is_query "$@" && command -v cargo >/dev/null 2>&1; then
+    rebuild_later
+  fi
+  exec "$bin" "$@"
+fi
+
+# Nothing to run yet: build here, and do not start on a failed build.
+command -v cargo >/dev/null 2>&1 || fail "cargo is not on PATH, and there is no build at $bin"
+if ! build >"$log" 2>&1; then
+  fail "the build failed; see $log"
+fi
+[ -x "$bin" ] || fail "the build left no $bin; see $log"
+exec "$bin" "$@"
