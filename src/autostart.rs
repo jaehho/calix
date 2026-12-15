@@ -70,8 +70,274 @@ fn migrate_legacy_entry_in(
     std::fs::remove_file(legacy)
 }
 
+/// Compositor configs, under the host's config directory, that can start
+/// programs at login. Hyprland, sway and niri run no XDG autostart entries
+/// unless the session was started through systemd, so a line in one of these
+/// is how Calix starts there. Omarchy's `autostart.conf` is sourced by its
+/// `hyprland.conf`.
+const COMPOSITOR_CONFIGS: [&str; 5] = [
+    "hypr/hyprland.lua",
+    "hypr/hyprland.conf",
+    "hypr/autostart.conf",
+    "sway/config",
+    "niri/config.kdl",
+];
+
+/// What a compositor's config runs to start Calix the way a login entry
+/// does.
+pub const COMPOSITOR_COMMAND: &str = "calix --background";
+
+/// The compositor config that starts Calix in the background, if one does.
+/// It counts as starting Calix at login, and is the user's to remove.
+pub fn started_by_compositor() -> Option<PathBuf> {
+    started_by_compositor_in(&crate::xdg::host_config_home())
+}
+
+fn started_by_compositor_in(config_home: &std::path::Path) -> Option<PathBuf> {
+    COMPOSITOR_CONFIGS
+        .iter()
+        .map(|relative| config_home.join(relative))
+        .find(|path| {
+            std::fs::read_to_string(path).is_ok_and(|text| starts_calix_in_background(&text))
+        })
+}
+
+/// Whether one of a compositor config's lines runs `calix --background`,
+/// however the config spells its arguments (a shell line, a Lua call, niri's
+/// quoted list) and wherever `calix` is.
+fn starts_calix_in_background(config: &str) -> bool {
+    config.lines().any(|line| {
+        let line = line.trim_start();
+        // Whole-line comments only: `--` also separates a launcher's own
+        // options from the command it runs (`uwsm app -- calix`).
+        if ["--", "#", "//"]
+            .iter()
+            .any(|marker| line.starts_with(marker))
+        {
+            return false;
+        }
+        let mut words = line
+            .split(|c: char| c.is_whitespace() || "\"'(),;[]{}".contains(c))
+            .filter(|word| !word.is_empty());
+        words.any(|word| word.rsplit('/').next() == Some("calix"))
+            && words.any(|word| word == BACKGROUND_FLAG)
+    })
+}
+
+/// Where starting at login stands: the login entry Calix writes, and a
+/// compositor line that starts it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    /// The login entry, when it is on and is a file here. In a sandbox the
+    /// portal keeps the entry on the host, where it has no path to show.
+    pub entry: Option<PathBuf>,
+    /// Whether the login entry is on, which in a sandbox is the portal's
+    /// last answer.
+    pub entry_on: bool,
+    pub compositor: Option<PathBuf>,
+}
+
+impl Status {
+    pub fn on(&self) -> bool {
+        self.entry_on || self.compositor.is_some()
+    }
+}
+
+/// What `calix --autostart` was asked to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Change {
+    On,
+    Off,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct CliRequest {
+    change: Option<Change>,
+    json: bool,
+}
+
+/// The `--autostart [on|off] [--json]` request in `args`, if there is one.
+fn parse_cli(args: &[String]) -> Option<Result<CliRequest, String>> {
+    let json = args.iter().skip(1).any(|arg| arg == "--json");
+    let mut rest = args
+        .iter()
+        .skip(1)
+        .filter(|arg| *arg != "--json")
+        .skip_while(|arg| *arg != "--autostart");
+    rest.next()?;
+    let change = match rest.next().map(String::as_str) {
+        None => None,
+        Some("on") => Some(Change::On),
+        Some("off") => Some(Change::Off),
+        Some(other) => {
+            return Some(Err(format!("--autostart takes on or off, not {other}")));
+        }
+    };
+    Some(Ok(CliRequest { change, json }))
+}
+
+/// What `calix --autostart` prints without `--json`. `home` shortens paths
+/// under it to `~/...`.
+fn report(
+    status: &Status,
+    change: Option<Change>,
+    session_reads_entries: bool,
+    home: &std::path::Path,
+) -> String {
+    let mut text = format!(
+        "Start at login: {}\n",
+        if status.on() { "on" } else { "off" }
+    );
+    if let Some(entry) = &status.entry {
+        text += &format!("Login entry: {}\n", tilde(entry, home));
+    }
+    match &status.compositor {
+        Some(config) if change == Some(Change::Off) => {
+            text += &format!(
+                "Still started by {}; remove that line to stop it.\n",
+                tilde(config, home)
+            );
+        }
+        Some(config) => text += &format!("Started by {}\n", tilde(config, home)),
+        None if status.entry_on && !session_reads_entries => {
+            text += &format!(
+                "This session may not run login entries: start `{COMPOSITOR_COMMAND}` from the compositor's config.\n"
+            );
+        }
+        None => {}
+    }
+    text
+}
+
+/// `path` as `~/...` when it is under `home`.
+fn tilde(path: &std::path::Path, home: &std::path::Path) -> String {
+    match path.strip_prefix(home) {
+        Ok(rest) if !home.as_os_str().is_empty() => format!("~/{}", rest.display()),
+        _ => path.display().to_string(),
+    }
+}
+
+/// The line under the window's switch when there is more to say than what
+/// the switch does: where a compositor starts Calix, or that this session
+/// may never run the entry the switch writes.
+pub fn switch_note(
+    status: &Status,
+    session_reads_entries: bool,
+    home: &std::path::Path,
+) -> Option<String> {
+    match &status.compositor {
+        Some(config) => Some(format!(
+            "Started by {}; remove that line to stop it",
+            tilde(config, home)
+        )),
+        None if status.entry_on && !session_reads_entries => Some(format!(
+            "This session may not run login entries: start `{COMPOSITOR_COMMAND}` from the compositor's config"
+        )),
+        None => None,
+    }
+}
+
+/// Where starting at login stands now.
+pub fn status() -> Status {
+    let entry_on = enabled_from(sandboxed(), path().is_file(), read_recorded());
+    Status {
+        entry: (entry_on && !sandboxed()).then(path),
+        entry_on,
+        compositor: started_by_compositor(),
+    }
+}
+
+/// Desktops whose session manager runs `~/.config/autostart` entries itself.
+const READS_AUTOSTART: [&str; 12] = [
+    "GNOME",
+    "KDE",
+    "XFCE",
+    "X-Cinnamon",
+    "MATE",
+    "LXQt",
+    "LXDE",
+    "Budgie",
+    "Pantheon",
+    "Unity",
+    "Deepin",
+    "COSMIC",
+];
+
+/// Whether this session runs login entries. False means "not sure": a
+/// compositor started without systemd's autostart target runs none.
+pub fn session_reads_autostart() -> bool {
+    if sandboxed() {
+        // The portal writes the entry where the host's session reads it.
+        return true;
+    }
+    let desktop_reads = std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .split(':')
+        .any(|desktop| READS_AUTOSTART.contains(&desktop));
+    desktop_reads
+        || std::process::Command::new("systemctl")
+            .args([
+                "--user",
+                "is-active",
+                "--quiet",
+                "xdg-desktop-autostart.target",
+            ])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|exit| exit.success())
+}
+
+/// Answers `calix --autostart [on|off] [--json]` before GTK starts, as the
+/// agenda commands are. `None` if this wasn't one; otherwise the exit code,
+/// 2 for a word it doesn't know.
+/// A compositor line is reported and never edited, and `on` writes no entry
+/// beside one.
+pub fn handle_cli(args: &[String]) -> Option<u8> {
+    let request = match parse_cli(args)? {
+        Ok(request) => request,
+        Err(complaint) => {
+            eprintln!("calix: {complaint}");
+            return Some(2);
+        }
+    };
+    let compositor = started_by_compositor();
+    let change = match request.change {
+        Some(Change::On) if compositor.is_some() => None,
+        other => other.map(|change| change == Change::On),
+    };
+    if let Some(on) = change
+        && let Err(error) = set_enabled(on)
+    {
+        eprintln!("calix: could not change start at login: {error}");
+        return Some(1);
+    }
+    let status = status();
+    if request.json {
+        let path = |path: &Option<PathBuf>| path.as_ref().map(|path| path.display().to_string());
+        println!(
+            "{}",
+            serde_json::json!({
+                "on": status.on(),
+                "entry": path(&status.entry),
+                "compositor": path(&status.compositor),
+            })
+        );
+    } else {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        print!(
+            "{}",
+            report(&status, request.change, session_reads_autostart(), &home)
+        );
+    }
+    Some(0)
+}
+
+/// Whether Calix starts at login, from its own entry or a compositor line.
 pub fn enabled() -> bool {
-    enabled_from(sandboxed(), path().is_file(), read_recorded())
+    status().on()
 }
 
 /// A Flatpak sandbox is recognizable by this file. The host session does not
@@ -418,6 +684,157 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_compositor_line_that_starts_calix_in_the_background_counts() {
+        for line in [
+            "hl.exec_cmd(\"calix --background\")  -- calendar",
+            "exec-once = calix --background",
+            "exec-once = ~/.local/bin/calix --background",
+            "exec calix --background",
+            "spawn-at-startup \"calix\" \"--background\"",
+        ] {
+            assert!(starts_calix_in_background(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_commented_out_or_windowed_compositor_line_does_not_count() {
+        for line in [
+            "-- hl.exec_cmd(\"calix --background\")",
+            "# exec-once = calix --background",
+            "// spawn-at-startup \"calix\" \"--background\"",
+            "exec-once = calix",
+            "exec-once = calixd --background",
+            "exec-once = other --background # calix",
+        ] {
+            assert!(!starts_calix_in_background(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_compositor_config_that_starts_calix_is_found_among_the_known_ones() {
+        let home = autostart_dir("compositor");
+        std::fs::create_dir_all(home.join("hypr")).unwrap();
+        std::fs::write(home.join("hypr/hyprland.lua"), "hl.exec_cmd(\"waybar\")\n").unwrap();
+        let none = started_by_compositor_in(&home);
+        std::fs::write(
+            home.join("hypr/autostart.conf"),
+            "exec-once = uwsm app -- calix --background\n",
+        )
+        .unwrap();
+        let found = started_by_compositor_in(&home);
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(none, None);
+        assert_eq!(found, Some(home.join("hypr/autostart.conf")));
+    }
+
+    fn args(list: &[&str]) -> Vec<String> {
+        std::iter::once("calix")
+            .chain(list.iter().copied())
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn status(entry: Option<&str>, compositor: Option<&str>) -> Status {
+        Status {
+            entry: entry.map(PathBuf::from),
+            entry_on: entry.is_some(),
+            compositor: compositor.map(PathBuf::from),
+        }
+    }
+
+    const HOME: &str = "/home/me";
+    const HYPR: &str = "/home/me/.config/hypr/hyprland.lua";
+    const ENTRY: &str = "/home/me/.config/autostart/dev.jaeho.Calix.desktop";
+
+    #[test]
+    fn the_autostart_command_line_reads_its_word_and_json() {
+        assert_eq!(parse_cli(&args(&["2026-12-15"])), None);
+        assert_eq!(
+            parse_cli(&args(&["--autostart"])),
+            Some(Ok(CliRequest {
+                change: None,
+                json: false
+            }))
+        );
+        assert_eq!(
+            parse_cli(&args(&["--autostart", "on", "--json"])),
+            Some(Ok(CliRequest {
+                change: Some(Change::On),
+                json: true
+            }))
+        );
+        assert_eq!(
+            parse_cli(&args(&["--json", "--autostart", "off"])),
+            Some(Ok(CliRequest {
+                change: Some(Change::Off),
+                json: true
+            }))
+        );
+        assert!(matches!(
+            parse_cli(&args(&["--autostart", "maybe"])),
+            Some(Err(_))
+        ));
+    }
+
+    #[test]
+    fn a_compositor_line_turns_start_at_login_on_and_is_named() {
+        let started = status(None, Some(HYPR));
+        assert!(started.on());
+        assert_eq!(
+            report(&started, None, false, std::path::Path::new(HOME)),
+            "Start at login: on\nStarted by ~/.config/hypr/hyprland.lua\n"
+        );
+        assert_eq!(
+            switch_note(&started, false, std::path::Path::new(HOME)).as_deref(),
+            Some("Started by ~/.config/hypr/hyprland.lua; remove that line to stop it")
+        );
+    }
+
+    #[test]
+    fn turning_it_off_leaves_the_compositor_line_and_says_so() {
+        assert_eq!(
+            report(
+                &status(None, Some(HYPR)),
+                Some(Change::Off),
+                false,
+                std::path::Path::new(HOME)
+            ),
+            "Start at login: on\nStill started by ~/.config/hypr/hyprland.lua; remove that line to stop it.\n"
+        );
+    }
+
+    #[test]
+    fn an_entry_this_session_never_runs_is_pointed_out() {
+        let entry_only = status(Some(ENTRY), None);
+        let home = std::path::Path::new(HOME);
+        assert_eq!(
+            report(&entry_only, Some(Change::On), false, home),
+            "Start at login: on\nLogin entry: ~/.config/autostart/dev.jaeho.Calix.desktop\n\
+             This session may not run login entries: start `calix --background` from the compositor's config.\n"
+        );
+        assert_eq!(
+            report(&entry_only, None, true, home),
+            "Start at login: on\nLogin entry: ~/.config/autostart/dev.jaeho.Calix.desktop\n"
+        );
+        assert!(switch_note(&entry_only, true, home).is_none());
+        assert!(
+            switch_note(&entry_only, false, home)
+                .is_some_and(|note| note.contains("calix --background"))
+        );
+    }
+
+    #[test]
+    fn with_neither_start_at_login_is_off() {
+        let off = status(None, None);
+        assert!(!off.on());
+        assert_eq!(
+            report(&off, None, false, std::path::Path::new(HOME)),
+            "Start at login: off\n"
+        );
+        assert!(switch_note(&off, false, std::path::Path::new(HOME)).is_none());
     }
 
     #[test]
