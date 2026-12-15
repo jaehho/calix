@@ -554,6 +554,9 @@ pub(super) fn open_manage_accounts_dialog(ui: &Rc<Ui>) {
                     "Could not update background startup: {error}"
                 )));
             }
+            if row.is_active() {
+                crate::tray::show();
+            }
             show_autostart(row);
         }
     ));

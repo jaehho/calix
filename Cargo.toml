@@ -8,7 +8,7 @@ default = ["gui"]
 # The GTK frontend. Off, the crate is calendar storage and sync with no
 # windowing dependency at all — `cargo check --no-default-features` is what
 # proves that seam hasn't leaked.
-gui = ["dep:adw", "dep:gtk"]
+gui = ["dep:adw", "dep:gtk", "dep:ksni"]
 
 [[bin]]
 name = "calix"
@@ -29,3 +29,4 @@ serde_json = "1.0.150"
 url = "2.5.8"
 keyring = { version = "4.1.4", default-features = false, features = ["v1", "zbus-secret-service-keyring-store"] }
 zbus = "5.17.0"
+ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"], optional = true }
