@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-const FILE_NAME: &str = "com.smallswope.Calix.desktop";
+fn file_name() -> String {
+    format!("{}.desktop", crate::APP_ID)
+}
 
 /// The switch the autostart entry passes so a login launch stays windowless.
 ///
@@ -31,7 +33,9 @@ pub fn keeps_running_without_a_window(args: &[String], autostart_enabled: bool) 
 const LEGACY_FILE_NAME: &str = "com.ianswope.Calix.desktop";
 
 pub fn path() -> PathBuf {
-    crate::xdg::config_home().join("autostart").join(FILE_NAME)
+    crate::xdg::config_home()
+        .join("autostart")
+        .join(file_name())
 }
 
 /// Carries a login entry written under the old app ID over to the new name,
@@ -59,7 +63,7 @@ fn migrate_legacy_entry_in(
         return Ok(());
     }
     // Written fresh rather than renamed, so its icon is the new ID's.
-    let current = dir.join(FILE_NAME);
+    let current = dir.join(file_name());
     if !current.exists() {
         std::fs::write(&current, entry(executable).map_err(std::io::Error::other)?)?;
     }
@@ -310,8 +314,9 @@ fn entry(executable: &std::path::Path) -> Result<String, String> {
         .to_str()
         .ok_or("Calix's path is not valid UTF-8, so a login entry cannot name it")?;
     Ok(format!(
-        "[Desktop Entry]\nType=Application\nName=Calix Background Alerts\nExec={} {BACKGROUND_FLAG}\nIcon=com.smallswope.Calix\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
-        exec_argument(executable)?
+        "[Desktop Entry]\nType=Application\nName=Calix Background Alerts\nExec={} {BACKGROUND_FLAG}\nIcon={}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+        exec_argument(executable)?,
+        crate::APP_ID
     ))
 }
 
@@ -426,7 +431,7 @@ mod tests {
 
         migrate_legacy_entry_in(&dir, std::path::Path::new("/opt/calix/bin/calix")).unwrap();
 
-        let moved = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap_or_default();
+        let moved = std::fs::read_to_string(dir.join(file_name())).unwrap_or_default();
         let legacy_left = dir.join(LEGACY_FILE_NAME).exists();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(
@@ -443,7 +448,7 @@ mod tests {
     fn without_an_old_login_entry_autostart_is_left_off() {
         let dir = autostart_dir("none");
         migrate_legacy_entry_in(&dir, std::path::Path::new("/usr/bin/calix")).unwrap();
-        let created = dir.join(FILE_NAME).exists();
+        let created = dir.join(file_name()).exists();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(!created);
     }
@@ -452,11 +457,11 @@ mod tests {
     fn an_entry_already_under_the_new_name_is_kept_and_the_old_one_dropped() {
         let dir = autostart_dir("both");
         std::fs::write(dir.join(LEGACY_FILE_NAME), "old").unwrap();
-        std::fs::write(dir.join(FILE_NAME), "new").unwrap();
+        std::fs::write(dir.join(file_name()), "new").unwrap();
 
         migrate_legacy_entry_in(&dir, std::path::Path::new("/usr/bin/calix")).unwrap();
 
-        let kept = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap_or_default();
+        let kept = std::fs::read_to_string(dir.join(file_name())).unwrap_or_default();
         let legacy_left = dir.join(LEGACY_FILE_NAME).exists();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(kept, "new");
@@ -528,7 +533,7 @@ mod tests {
     fn autostart_file_has_the_standard_name() {
         assert_eq!(
             path().file_name().and_then(|name| name.to_str()),
-            Some(FILE_NAME)
+            Some(file_name().as_str())
         );
     }
 
