@@ -1471,12 +1471,20 @@ pub fn open(app: &adw::Application, date: Option<NaiveDate>) {
                 ui.state.borrow_mut().current_date = date;
                 ui.reset();
             }
-            if let Some(window) = app.windows().into_iter().next() {
+            if let Some(window) = main_window(app) {
                 window.present();
             }
         }
         SessionAction::Build => build(app, date, true),
     }
+}
+
+/// The calendar window. The app's window list also holds the shortcuts
+/// window, first whenever it was added or focused last.
+fn main_window(app: &adw::Application) -> Option<gtk::Window> {
+    app.windows()
+        .into_iter()
+        .find(|window| window.is::<adw::ApplicationWindow>())
 }
 
 /// The app actions the tray runs, by the names in `tray::APP_ACTIONS`.
@@ -1490,7 +1498,7 @@ pub fn add_app_actions(app: &adw::Application) {
                 "open" => open(&app, None),
                 "new-event" => {
                     open(&app, None);
-                    if let Some(window) = app.windows().into_iter().next() {
+                    if let Some(window) = main_window(&app) {
                         let _ = window.activate_action("win.new-event", None);
                     }
                 }
