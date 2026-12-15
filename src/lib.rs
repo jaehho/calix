@@ -113,6 +113,10 @@ pub fn run() -> gtk::glib::ExitCode {
         };
     }
 
+    if let Some(code) = autostart::handle_cli(&args) {
+        return glib::ExitCode::from(code);
+    }
+
     // Same line into the journal, so a bug report from a running instance
     // carries its provenance without anyone having to think of it.
     eprintln!("calix {}", build_info::stamp());

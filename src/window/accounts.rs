@@ -531,9 +531,9 @@ pub(super) fn open_manage_accounts_dialog(ui: &Rc<Ui>) {
         .build();
     let background_alerts = adw::SwitchRow::builder()
         .title("Start Calix when you sign in")
-        .subtitle("Keep calendar sync and event alerts working after the window is closed")
         .active(crate::autostart::enabled())
         .build();
+    show_autostart(&background_alerts);
     let reverting_background_alerts = Rc::new(Cell::new(false));
     background_alerts.connect_active_notify(clone!(
         #[strong]
@@ -554,6 +554,7 @@ pub(super) fn open_manage_accounts_dialog(ui: &Rc<Ui>) {
                     "Could not update background startup: {error}"
                 )));
             }
+            show_autostart(row);
         }
     ));
     behavior.add(&background_alerts);
@@ -1507,6 +1508,22 @@ fn host_label(server_url: &str) -> String {
         .ok()
         .and_then(|url| url.host_str().map(str::to_string))
         .unwrap_or_else(|| server_url.to_string())
+}
+
+/// Explains the start-at-login switch. A compositor line that starts Calix
+/// is the user's own config, so the switch, which is on for it, can't be
+/// turned off here.
+fn show_autostart(row: &adw::SwitchRow) {
+    let status = crate::autostart::status();
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
+    let note =
+        crate::autostart::switch_note(&status, crate::autostart::session_reads_autostart(), &home);
+    row.set_sensitive(status.compositor.is_none());
+    row.set_subtitle(&note.unwrap_or_else(|| {
+        "Keep calendar sync and event alerts working after the window is closed".to_string()
+    }));
 }
 
 #[cfg(test)]
