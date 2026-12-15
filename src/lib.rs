@@ -11,6 +11,10 @@
 //! The GTK frontend lives behind `gui` (on by default) and is what the `calix`
 //! binary runs.
 
+/// The application ID. GTK makes it the Wayland app ID and the D-Bus name, and
+/// the desktop entry, the icon and the login entry are named after it.
+pub const APP_ID: &str = "com.smallswope.Calix";
+
 pub mod agenda;
 pub mod autostart;
 pub mod build_info;
@@ -74,8 +78,6 @@ pub fn run() -> gtk::glib::ExitCode {
     use adw::prelude::*;
     use gtk::gio;
     use gtk::glib;
-
-    const APP_ID: &str = "com.smallswope.Calix";
 
     // Handled before GTK sees argv: the installed binary is a copy, so knowing
     // which commit it came from is the only way to tell a stale install from a
