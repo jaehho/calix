@@ -216,7 +216,7 @@ mod tests {
     }
 
     #[test]
-    fn make_install_names_the_desktop_entry_and_icon_for_the_app_id_the_binary_runs_as() {
+    fn installs_name_the_desktop_entry_and_icon_for_the_app_id_the_binary_runs_as() {
         // GTK hands the compositor the app ID as the window's class, and the
         // compositor finds the icon through the desktop entry of that name.
         let makefile = include_str!("../Makefile");
@@ -225,6 +225,13 @@ mod tests {
                 .lines()
                 .any(|line| line == format!("APP_ID      := {}", crate::APP_ID)),
             "the Makefile's APP_ID differs from src/lib.rs"
+        );
+        let pkgbuild = include_str!("../packaging/PKGBUILD");
+        assert!(
+            pkgbuild
+                .lines()
+                .any(|line| line == format!("_appid={}", crate::APP_ID)),
+            "packaging/PKGBUILD's _appid differs from src/lib.rs"
         );
     }
 
