@@ -1427,8 +1427,23 @@ fn session_action(live_exists: bool) -> SessionAction {
     }
 }
 
-fn hide_window_instead_of_destroying(keep_running: bool) -> bool {
-    keep_running
+/// What closing the window does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnClose {
+    Hide,
+    /// Ends the process, which a background session holds open for good.
+    Quit,
+    Destroy,
+}
+
+/// Closing hides the window only while a tray shows Calix is still running,
+/// so it never runs on with nothing to click.
+fn on_close(keep_running: bool, tray_shown: bool) -> OnClose {
+    match (keep_running, tray_shown) {
+        (true, true) => OnClose::Hide,
+        (true, false) => OnClose::Quit,
+        (false, _) => OnClose::Destroy,
+    }
 }
 
 fn should_subscribe_to_logind(already_subscribed: bool) -> bool {
@@ -1483,6 +1498,33 @@ fn main_window(app: &adw::Application) -> Option<gtk::Window> {
     app.windows()
         .into_iter()
         .find(|window| window.is::<adw::ApplicationWindow>())
+}
+
+/// The app actions the tray runs, by the names in `tray::APP_ACTIONS`.
+pub fn add_app_actions(app: &adw::Application) {
+    for name in crate::tray::APP_ACTIONS {
+        let action = gio::SimpleAction::new(name, None);
+        action.connect_activate(clone!(
+            #[weak]
+            app,
+            move |_, _| match name {
+                "open" => open(&app, None),
+                "new-event" => {
+                    open(&app, None);
+                    if let Some(window) = main_window(&app) {
+                        let _ = window.activate_action("win.new-event", None);
+                    }
+                }
+                "sync-now" => {
+                    if let Some(ui) = LIVE_UI.with(|live| live.borrow().clone()) {
+                        sync_connected_accounts_with_reporting(&ui);
+                    }
+                }
+                _ => unreachable!("every tray action has a handler: {name}"),
+            }
+        ));
+        app.add_action(&action);
+    }
 }
 
 pub fn start_background(app: &adw::Application) {
@@ -1885,12 +1927,30 @@ fn build(app: &adw::Application, date: Option<NaiveDate>, show_window: bool) {
     // application's Ctrl+? opens.
     window.set_help_overlay(Some(&shortcuts_window(app)));
 
+    let new_event = gio::SimpleAction::new("new-event", None);
+    new_event.connect_activate(clone!(
+        #[weak]
+        new_event_button,
+        move |_, _| new_event_button.emit_clicked()
+    ));
+    window.add_action(&new_event);
+    if session_keeps_running() {
+        crate::tray::show();
+    }
+
     window.connect_close_request(|window| {
-        if hide_window_instead_of_destroying(session_keeps_running()) {
-            window.set_visible(false);
-            glib::Propagation::Stop
-        } else {
-            glib::Propagation::Proceed
+        match on_close(session_keeps_running(), crate::tray::shown()) {
+            OnClose::Hide => {
+                window.set_visible(false);
+                glib::Propagation::Stop
+            }
+            OnClose::Quit => {
+                if let Some(app) = window.application() {
+                    app.quit();
+                }
+                glib::Propagation::Proceed
+            }
+            OnClose::Destroy => glib::Propagation::Proceed,
         }
     });
     window.connect_destroy(move |_| {
@@ -3072,8 +3132,14 @@ mod tests {
 
     #[test]
     fn the_window_hides_on_close_only_when_the_process_must_keep_running() {
-        assert!(hide_window_instead_of_destroying(true));
-        assert!(!hide_window_instead_of_destroying(false));
+        assert_eq!(on_close(true, true), OnClose::Hide);
+        assert_eq!(on_close(false, true), OnClose::Destroy);
+    }
+
+    #[test]
+    fn closing_quits_when_no_tray_shows_that_calix_is_still_running() {
+        assert_eq!(on_close(true, false), OnClose::Quit);
+        assert_eq!(on_close(false, false), OnClose::Destroy);
     }
 
     #[test]

@@ -57,6 +57,8 @@ mod search;
 #[cfg(feature = "gui")]
 mod style;
 #[cfg(feature = "gui")]
+mod tray;
+#[cfg(feature = "gui")]
 mod views;
 #[cfg(feature = "gui")]
 mod window;
@@ -169,6 +171,7 @@ pub fn run() -> gtk::glib::ExitCode {
         let app_for_quit = app.clone();
         quit.connect_activate(move |_, _| app_for_quit.quit());
         app.add_action(&quit);
+        window::add_app_actions(app);
         for (action, chords) in window::app_accelerators() {
             let accelerators: Vec<String> = chords
                 .into_iter()
