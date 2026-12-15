@@ -326,7 +326,7 @@ The calendar button in the header toggles the sidebar, which has one **Connect a
 - **Invite**: add comma-separated email addresses while creating an event on Google Calendar. Google delivers updates to invitees; attendee lists remain read-only afterward so ordinary event edits cannot accidentally rewrite the guest list.
 - **Location suggestions**: typing in an event's **Location** field offers places this calendar has already used, and then addresses from a geocoder (Photon, over OpenStreetMap data — no API key needed). Arrow keys and Enter pick one, Escape puts the list away. Only the typed prefix is ever sent, and only after a pause in typing; `[places] enabled = false` in `config.toml` turns the geocoder half off and leaves the local suggestions working offline.
 - **Search**: the magnifier in the header (`Ctrl+F`) matches event titles, locations, and notes across every visible calendar. Picking a result jumps the grid to that day. Results are capped, and the popover says so when the cap bites rather than passing a truncated list off as the whole answer.
-- **Alerts**: pick an alert in the event dialog ("At time of event" up to "1 day before") to get a desktop notification. Alerts are local to this machine and continue after the window is closed, while Calix shows its tray icon (click it to bring the window back, middle-click for a new event); with no tray to show it in, closing the window quits. In **Calendars → Manage**, enable **Start Calix when you sign in** to make them reliable across login sessions. A Flatpak install asks the system to start Calix at login; the host session would not see a file written inside the sandbox. Hyprland, sway and niri run no login entries unless the session starts systemd's `xdg-desktop-autostart.target`; there, start `calix --background` from the compositor's config (`exec-once = calix --background` in Hyprland), and Calix shows that line as the switch being on. From a terminal, `calix --autostart` says where it stands, `calix --autostart on` or `off` changes the login entry, and `--json` prints it for a script.
+- **Alerts**: pick an alert in the event dialog ("At time of event" up to "1 day before") to get a desktop notification. Clicking an alert opens Calix on the event's day, and an alert for an event with a meeting link (Google Meet, Zoom, Teams and the like) has a **Join** button. Alerts are local to this machine and continue after the window is closed, while Calix shows its tray icon (click it to bring the window back, middle-click for a new event); with no tray to show it in, closing the window quits. In **Calendars → Manage**, enable **Start Calix when you sign in** to make them reliable across login sessions. A Flatpak install asks the system to start Calix at login; the host session would not see a file written inside the sandbox. Hyprland, sway and niri run no login entries unless the session starts systemd's `xdg-desktop-autostart.target`; there, start `calix --background` from the compositor's config (`exec-once = calix --background` in Hyprland), and Calix shows that line as the switch being on. From a terminal, `calix --autostart` says where it stands, `calix --autostart on` or `off` changes the login entry, and `--json` prints it for a script.
 
 ### Keyboard shortcuts
 
@@ -375,6 +375,15 @@ Failures print `{"error": "..."}` and exit non-zero: `not-set-up` when there is
 no calendar database yet, `bad-request` for an unreadable date, `query-failed`
 if the database can't be read. A widget can render a state from those rather
 than guessing from an empty list.
+
+To go the other way and show a day in Calix, run `calix 2026-09-02`, or from
+something that speaks D-Bus, activate the app's `show-day` action with the date
+as its string target:
+
+```sh
+gdbus call --session --dest dev.jaeho.Calix --object-path /dev/jaeho/Calix \
+  --method org.freedesktop.Application.ActivateAction show-day "[<'2026-09-02'>]" {}
+```
 
 ## Architecture
 

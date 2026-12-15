@@ -1527,6 +1527,47 @@ pub fn add_app_actions(app: &adw::Application) {
     }
 }
 
+/// The app actions an alert runs: opening a day, and joining a meeting.
+pub fn add_alert_actions(app: &adw::Application) {
+    let show_day = gio::SimpleAction::new(
+        crate::notify::SHOW_DAY_ACTION,
+        Some(glib::VariantTy::STRING),
+    );
+    show_day.connect_activate(clone!(
+        #[weak]
+        app,
+        move |_, target| {
+            let day = target
+                .and_then(|target| target.str())
+                .and_then(crate::notify::day_to_show);
+            open(&app, day);
+        }
+    ));
+    app.add_action(&show_day);
+
+    let join = gio::SimpleAction::new(crate::notify::JOIN_ACTION, Some(glib::VariantTy::STRING));
+    join.connect_activate(clone!(
+        #[weak]
+        app,
+        move |_, target| {
+            let Some(link) = target.and_then(|target| target.str()) else {
+                return;
+            };
+            if !crate::notify::joinable(link) {
+                eprintln!("calix: not a meeting link, not opened: {link}");
+                return;
+            }
+            let parent = main_window(&app).filter(|window| window.is_visible());
+            gtk::UriLauncher::new(link).launch(parent.as_ref(), gio::Cancellable::NONE, |result| {
+                if let Err(error) = result {
+                    eprintln!("calix: could not open the meeting: {error}");
+                }
+            });
+        }
+    ));
+    app.add_action(&join);
+}
+
 pub fn start_background(app: &adw::Application) {
     BACKGROUND_SESSION.with(|flag| flag.set(true));
     if session_action(LIVE_UI.with(|live| live.borrow().is_some())) == SessionAction::Build {
@@ -2213,6 +2254,18 @@ fn sweep_due_alerts(ui: &Ui, app: &impl IsA<gio::Application>) {
             crate::locale::clock(),
             crate::locale::notification_date,
         )));
+        let actions = crate::notify::alert_actions(&event);
+        notification.set_default_action_and_target_value(
+            &format!("app.{}", crate::notify::SHOW_DAY_ACTION),
+            Some(&actions.day.to_variant()),
+        );
+        if let Some(link) = &actions.join {
+            notification.add_button_with_target_value(
+                "Join",
+                &format!("app.{}", crate::notify::JOIN_ACTION),
+                Some(&link.to_variant()),
+            );
+        }
         // Id'd by occurrence so a repeated send replaces instead
         // of stacking, and each occurrence of a series alerts
         // separately.
