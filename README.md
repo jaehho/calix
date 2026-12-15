@@ -356,7 +356,8 @@ calix --agenda 2026-09-02 2026-09-08    # a range, both ends included
 calix --calendars                       # the calendars currently shown
 ```
 
-Both print JSON on stdout and answer before the window is touched, so neither
+Both print JSON on stdout, with or without `--json`, and answer before the
+window is touched, so neither
 opens one or keeps the app alive — which is what makes them safe on a widget's
 refresh timer. The database is opened read-only, so a running Calix is
 undisturbed.
